@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Callable
+from typing import Callable, Iterable
 
 from .crawl_homepage import crawl_homepage
 from .package import read_jsonl
@@ -20,6 +20,7 @@ def crawl(
     incremental: bool = False,
     incremental_known_page_stop: int = 1,
     incremental_refresh_frontier: int = 3,
+    refresh_details: Iterable[str] = (),
     fetch_html_fn: Callable[..., FetchResult] = fetch_html,
 ) -> SitePackage:
     incremental = incremental and output_path.exists()
@@ -116,6 +117,7 @@ def crawl(
         list_pages_by_url=package.list_pages_by_url,
         known_page_stop=max(1, incremental_known_page_stop),
         refresh_frontier=max(0, incremental_refresh_frontier),
+        refresh_details=frozenset(normalize_url(url, base_url) for url in refresh_details),
     )
     package.sections.extend(page_runner.run())
     return package

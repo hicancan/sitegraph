@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 
 from sitegraph import cli
+from sitegraph.config import load_site_definition
+from sitegraph.crawl import crawl
+from sitegraph.package import write_site_package
 from sitegraph.fetch import FetchResult
 
 
@@ -260,3 +263,36 @@ def test_incremental_stops_on_a_page_of_already_seen_external_links(tmp_path, mo
     run_crawl(config, out, incremental=True)
     assert counts['https://demo.example.edu/1/list.htm'] == 1
     assert 'https://demo.example.edu/1/list2.htm' not in counts
+
+
+def test_refresh_selected_details_beyond_the_list_frontier(tmp_path):
+    config, out = tmp_path / 'site.yaml', tmp_path / 'package'
+    write_config(config)
+    definition = load_site_definition(config)
+    base = definition.base_url
+    listing = base + '1/list.htm'
+    front = base + '2026/0502/c1a2/page.htm'
+    older = base + '2026/0501/c1a1/page.htm'
+    expired = base + '2026/0428/c1a0/page.htm'
+    active = ('Front', front, '2026-05-02')
+    pages = {
+        base: '<body>Home</body>', base + 'landing/list.htm': list_html([]),
+        listing: list_html([active, ('Older', older, '2026-05-01'), ('Expired', expired, '2026-04-28')]),
+        front: detail_html('Front'), older: detail_html('Older'), expired: detail_html('Expired'),
+    }
+    calls = []
+
+    def fetch(url, **_):
+        calls.append(url)
+        return FetchResult(url=url, final_url=url, status_code=200, text=pages[url])
+
+    write_site_package(crawl(definition, output_path=out, fetch_html_fn=fetch), out, incremental=False)
+    pages[listing] = list_html([active, ('Older', older, '2026-05-01')])
+    pages[older] = detail_html('Revised').replace(CONTENT, CONTENT + '<a href="/new.xlsx">New.xlsx</a>')
+    calls.clear()
+    package = crawl(definition, output_path=out, incremental=True, incremental_refresh_frontier=1, fetch_html_fn=fetch,
+                    refresh_details={front, older, expired, base + 'unknown', 'https://other.example.edu/'})
+    assert calls.count(front) == calls.count(older) == 1
+    assert expired not in calls
+    assert package.detail_pages_by_url[older]['title'] == 'Revised'
+    assert any(link['url'] == base + 'new.xlsx' for link in package.attachments_by_id.values())

@@ -24,6 +24,7 @@ class CrawlPageRunner:
     list_pages_by_url: dict[str, dict]
     known_page_stop: int
     refresh_frontier: int
+    refresh_details: frozenset[str] = frozenset()
     queued_section_urls: set[str] = field(init=False)
     extra_report_sections: list[dict] = field(default_factory=list)
     seen_direct_details: set[str] = field(default_factory=set)
@@ -263,6 +264,7 @@ class CrawlPageRunner:
                 or item_url not in self.state.package.detail_pages_by_url
                 or title_changed
                 or refresh_recent
+                or item_url in self.refresh_details
             )
             self.crawl_detail(item_url, section, next_url, item['title'], force_refresh=force_refresh)
         elif target_type == 'attachment_file':
