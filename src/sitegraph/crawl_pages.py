@@ -172,7 +172,10 @@ class CrawlPageRunner:
                 termination_reason = 'fetch_error'
                 break
             item_container_selector = section.get('item_container_selector') or self.cfg.get('selectors', {}).get('list', {}).get('item_container')
-            items = extract_list_items(res.text, next_url, self.base_url, item_container_selector)
+            items = extract_list_items(
+                res.text, next_url, self.base_url, item_container_selector,
+                title_selector=section.get('title_selector'), date_selector=section.get('date_selector'),
+            )
             item_counts = Counter(item['target_type'] for item in items)
             page_has_new = any(normalize_url(item['url'], self.base_url) not in self.state.initial_known_urls for item in items)
             self.state.remove_records_from_source(next_url)
@@ -202,7 +205,7 @@ class CrawlPageRunner:
                     section_id,
                     frontier_remaining,
                 )
-            next_url = discover_next_url(res.text, next_url, self.base_url)
+            next_url = discover_next_url(res.text, next_url, self.base_url, section.get('next_selector'))
             if not next_url:
                 termination_reason = 'no_next_page'
             if self.state.incremental:

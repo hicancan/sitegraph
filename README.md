@@ -49,6 +49,12 @@ uv run python -m sitegraph.cli crawl-site path\to\site.yaml --out .local-data\si
 
 Pass `refresh_details` to `crawl` for listed articles whose links may change in place. An incremental crawl rechecks matching entries beyond the usual recent items. This never adds a new crawl target or revisits withdrawn pages.
 
+A section can declare `title_selector` and `date_selector` within each list link
+and a page-level `next_selector`. This keeps publication dates separate from
+dates in the headline. With `only_sections`, an incremental crawl revisits
+just those declared lists and their articles. It preserves the rest of the
+package, including navigation and other sections.
+
 The package manifest contains the current format, start/end times, record
 counts, and visible HTTP/parse/classification diagnostics. Generated packages
 are disposable artifacts and should live outside source directories.

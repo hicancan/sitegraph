@@ -4,10 +4,13 @@ import argparse
 import json
 from pathlib import Path
 
+import pytest
+
 from sitegraph import cli
 from sitegraph.config import load_site_definition
 from sitegraph.crawl import crawl
 from sitegraph.package import write_site_package
+from sitegraph.extract import discover_next_url, extract_list_items
 from sitegraph.fetch import FetchResult
 
 
@@ -296,3 +299,61 @@ def test_refresh_selected_details_beyond_the_list_frontier(tmp_path):
     assert expired not in calls
     assert package.detail_pages_by_url[older]['title'] == 'Revised'
     assert any(link['url'] == base + 'new.xlsx' for link in package.attachments_by_id.values())
+
+
+def test_list_metadata_is_separate_from_academic_year_and_embedded_dates():
+    base = 'https://demo.example.edu/'
+    listing = base + '1/list.htm'
+    html = ('<ul class="rows"><li><a href="/2026/0501/c1a1/page.htm">'
+            '<b>2026-2027 term</b><time>2026-05-01</time></a></li></ul>')
+    [item] = extract_list_items(html, listing, base, '.rows')
+    assert item['date_text'] == '2026-05-01'
+    [item] = extract_list_items(html.replace('term', '05-02'), listing, base, '.rows',
+                                title_selector='b', date_selector='time')
+    assert item['title'] == '2026-2027 05-02' and item['date_text'] == '2026-05-01'
+
+
+def test_next_link_belongs_to_the_list_and_stops_at_the_last_page():
+    base = 'https://demo.example.edu/'
+    listing = base + '1/list.htm'
+    page = '<a href="/2/list.htm">下一页</a><a class="next" href="list2.htm">Next</a>'
+    assert discover_next_url(page, listing, base, 'a.next') == base + '1/list2.htm'
+    last = page.replace('list2.htm', 'javascript:void(0);')
+    assert discover_next_url(last, listing, base, 'a.next') is None
+
+
+def test_selective_refresh_preserves_other_sections_without_visiting_them(tmp_path):
+    config, out = tmp_path / 'site.yaml', tmp_path / 'package'
+    write_config(config)
+    definition = load_site_definition(config)
+    base = definition.base_url
+    listing, other = base + '1/list.htm', base + 'landing/list.htm'
+    front, back = base + '2026/0502/c1a2/page.htm', base + '2026/0501/c1a1/page.htm'
+    pages = {
+        base: '<body>Home</body>', listing: list_html([('Front', front, '2026-05-02')]),
+        other: list_html([('Back', back, '2026-05-01')]),
+        front: detail_html('Front'), back: detail_html('Back'),
+    }
+    calls = []
+
+    def fetch(url, **_):
+        calls.append(url)
+        return FetchResult(url, url, 200, pages[url])
+
+    scope = {'demo_notice'}
+    with pytest.raises(ValueError, match='existing package'):
+        crawl(definition, output_path=out, incremental=True, only_sections=scope, fetch_html_fn=fetch)
+    before = crawl(definition, output_path=out, fetch_html_fn=fetch)
+    write_site_package(before, out, incremental=False)
+    pages[front] = detail_html('Refreshed').replace(CONTENT, CONTENT + '<a href="/new/list.htm">More</a>')
+    calls.clear()
+    after = crawl(definition, output_path=out, incremental=True, only_sections=scope, fetch_html_fn=fetch)
+    assert calls == [listing, front]
+    assert after.detail_pages_by_url[front]['title'] == 'Refreshed'
+    assert after.detail_pages_by_url[back] == before.detail_pages_by_url[back]
+    assert after.list_pages_by_url[other] == before.list_pages_by_url[other]
+    assert after.sections == before.sections
+    assert after.nav_nodes == before.nav_nodes and after.homepage_modules == before.homepage_modules
+    write_site_package(after, out, incremental=True)
+    with pytest.raises(ValueError, match='requested section'):
+        crawl(definition, output_path=out, incremental=True, only_sections={'missing'}, fetch_html_fn=fetch)

@@ -4,7 +4,7 @@ from pathlib import Path
 from typing import Callable, Iterable
 
 from .crawl_homepage import crawl_homepage
-from .package import read_jsonl
+from .package import read_json, read_jsonl
 from .crawl_pages import CrawlPageRunner
 from .crawl_sections import discover_sections_from_homepage
 from .crawl_state import CrawlState
@@ -21,9 +21,18 @@ def crawl(
     incremental_known_page_stop: int = 1,
     incremental_refresh_frontier: int = 3,
     refresh_details: Iterable[str] = (),
+    only_sections: Iterable[str] | None = None,
     fetch_html_fn: Callable[..., FetchResult] = fetch_html,
 ) -> SitePackage:
+    """An incremental section refresh retains the site's graph outside that scope.
+
+    Only the declared lists and their articles are visited. A partial refresh
+    cannot create a new package, discover new sections or follow inline lists.
+    """
     incremental = incremental and output_path.exists()
+    selected = None if only_sections is None else frozenset(only_sections)
+    if selected is not None and (not selected or not incremental):
+        raise ValueError("a section refresh requires selected sections and an existing package")
     base_url = definition.base_url
     config = definition.config
 
@@ -90,34 +99,51 @@ def crawl(
         ),
         fetch_html_fn=fetch_html_fn,
     )
-    state.backfill_external_records_from_known_details()
+    if selected is not None:
+        declared = {s["section_id"]: s for s in config["sections"] if s.get("crawlable", True)}
+        package.sections = read_json(output_path / "sections.json", [])
+        known = {s["section_id"] for s in package.sections}
+        if not selected <= declared.keys() & known:
+            raise ValueError("a requested section is not in both the definition and the existing package")
+        package.nav_nodes = read_json(output_path / "nav_tree.json", None)["nodes"]
+        package.homepage_modules = read_json(output_path / "homepage_modules.json", None)["modules"]
+        for section in package.sections:
+            if section["section_id"] in selected:
+                section.update(declared[section["section_id"]])
+    else:
+        state.backfill_external_records_from_known_details()
 
-    homepage = crawl_homepage(
-        config,
-        base_url=base_url,
-        site_id=definition.id,
-        state=state,
-    )
-    package.nav_nodes = homepage.nav_nodes
-    package.homepage_modules = homepage.homepage_modules
-    package.sections = discover_sections_from_homepage(
-        config,
-        base_url=base_url,
-        site_id=definition.id,
-        nav_nodes=package.nav_nodes,
-        homepage_modules=package.homepage_modules,
-        home_html=homepage.home_html,
-    )
+        homepage = crawl_homepage(
+            config,
+            base_url=base_url,
+            site_id=definition.id,
+            state=state,
+        )
+        package.nav_nodes = homepage.nav_nodes
+        package.homepage_modules = homepage.homepage_modules
+        package.sections = discover_sections_from_homepage(
+            config,
+            base_url=base_url,
+            site_id=definition.id,
+            nav_nodes=package.nav_nodes,
+            homepage_modules=package.homepage_modules,
+            home_html=homepage.home_html,
+        )
     page_runner = CrawlPageRunner(
         cfg=config,
         site_id=definition.id,
         base_url=base_url,
         state=state,
-        sections=package.sections,
+        sections=package.sections if selected is None else [],
         list_pages_by_url=package.list_pages_by_url,
         known_page_stop=max(1, incremental_known_page_stop),
         refresh_frontier=max(0, incremental_refresh_frontier),
         refresh_details=frozenset(normalize_url(url, base_url) for url in refresh_details),
     )
-    package.sections.extend(page_runner.run())
+    if selected is None:
+        package.sections.extend(page_runner.run())
+    else:
+        for section in package.sections:
+            if section["section_id"] in selected:
+                page_runner.crawl_list_section(section)
     return package

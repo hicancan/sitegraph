@@ -243,7 +243,13 @@ def _container_selector(container: Tag) -> str | None:
     return None
 
 
-def extract_list_items(html: str, page_url: str, base_url: str, container_selector: str | None = None) -> list[dict]:
+_LIST_DATE = re.compile(r'(?<!\d)(?:20\d{2}[-./年])?(?:0?[1-9]|1[0-2])[-./月](?:0?[1-9]|[12]\d|3[01])(?!\d)')
+
+
+def extract_list_items(
+    html: str, page_url: str, base_url: str, container_selector: str | None = None,
+    *, title_selector: str | None = None, date_selector: str | None = None,
+) -> list[dict]:
     soup = soup_from_html(html)
     items: list[dict] = []
     seen: set[tuple[str, str]] = set()
@@ -255,7 +261,10 @@ def extract_list_items(html: str, page_url: str, base_url: str, container_select
         )
     ):
         url = _normalize_href(a.get('href'), page_url)
-        label = _link_label(a)
+        title = a.select_one(title_selector) if title_selector else a
+        if not title:
+            raise ValueError(f"missing list title {title_selector!r} at {page_url}")
+        label = _link_label(title)
         target_type = classify_url(url, base_url)
         if _is_skippable_link(url, label, base_url):
             continue
@@ -266,10 +275,12 @@ def extract_list_items(html: str, page_url: str, base_url: str, container_select
             continue
         seen.add(key)
         text_context = clean_text(a.parent.get_text(' ', strip=True) if a.parent else label)
-        date = None
-        m = re.search(r'(20\d{2}[-./年]\d{1,2}[-./月]\d{1,2}|\d{2}[-./]\d{2})', text_context)
-        if m:
-            date = m.group(1)
+        if date_selector:
+            stamp = a.select_one(date_selector)
+            date = clean_text(stamp.get_text(' ', strip=True)) if stamp else None
+        else:
+            match = _LIST_DATE.search(text_context)
+            date = match.group() if match else None
         items.append({
             'item_id': stable_id(page_url, url, label, idx),
             'title': label,
@@ -282,16 +293,18 @@ def extract_list_items(html: str, page_url: str, base_url: str, container_select
     return items
 
 
-def discover_next_url(html: str, page_url: str, base_url: str) -> str | None:
+def discover_next_url(
+    html: str, page_url: str, base_url: str, selector: str | None = None,
+) -> str | None:
     soup = soup_from_html(html)
-    for a in soup.find_all('a'):
-        text = clean_text(a.get_text(' ', strip=True))
-        if '下一页' in text:
-            href = a.get('href')
-            if href:
-                url = _normalize_href(href, page_url)
-                if classify_url(url, base_url) == 'section_list_page':
-                    return url
+    links = soup.select(selector) if selector else soup.find_all('a')
+    for link in links:
+        if not selector and '下一页' not in clean_text(link.get_text(' ', strip=True)):
+            continue
+        if href := link.get('href'):
+            url = _normalize_href(href, page_url)
+            if classify_url(url, base_url) == 'section_list_page' and url != page_url:
+                return url
     return None
 
 
