@@ -175,6 +175,7 @@ class CrawlPageRunner:
             items = extract_list_items(
                 res.text, next_url, self.base_url, item_container_selector,
                 title_selector=section.get('title_selector'), date_selector=section.get('date_selector'),
+                publication=self.cfg.get('selectors', {}).get('list', {}).get('publication'),
             )
             item_counts = Counter(item['target_type'] for item in items)
             page_has_new = any(normalize_url(item['url'], self.base_url) not in self.state.initial_known_urls for item in items)
@@ -270,6 +271,9 @@ class CrawlPageRunner:
                 or item_url in self.refresh_details
             )
             self.crawl_detail(item_url, section, next_url, item['title'], force_refresh=force_refresh)
+            page = self.state.package.detail_pages_by_url.get(item_url)
+            if page and not page.get('published_at') and item.get('listed_publication'):
+                page['published_at'] = item['listed_publication']
         elif target_type == 'attachment_file':
             self.state.add_attachment({
                 'attachment_id': stable_id(next_url, item_url, item['title']),

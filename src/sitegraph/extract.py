@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date as calendar_date
 import re
 from bs4 import BeautifulSoup
 from bs4.element import Tag
@@ -246,9 +247,25 @@ def _container_selector(container: Tag) -> str | None:
 _LIST_DATE = re.compile(r'(?<!\d)(?:20\d{2}[-./年])?(?:0?[1-9]|1[0-2])[-./月](?:0?[1-9]|[12]\d|3[01])(?!\d)')
 
 
+def _listed_publication(anchor, rule: dict | None) -> str | None:
+    """Only a publisher-identified field in this anchor's own row counts."""
+    if not rule:
+        return None
+    row = anchor.find_parent(rule['row_tag'])
+    stamp = row.select_one(rule['date_selector']) if row else None
+    value = clean_text(stamp.get_text(' ', strip=True)) if stamp else ''
+    if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', value):
+        return None
+    try:
+        return calendar_date.fromisoformat(value).isoformat()
+    except ValueError:
+        return None
+
+
 def extract_list_items(
     html: str, page_url: str, base_url: str, container_selector: str | None = None,
     *, title_selector: str | None = None, date_selector: str | None = None,
+    publication: dict | None = None,
 ) -> list[dict]:
     soup = soup_from_html(html)
     items: list[dict] = []
@@ -283,6 +300,7 @@ def extract_list_items(
             date = match.group() if match else None
         items.append({
             'item_id': stable_id(page_url, url, label, idx),
+            **({'listed_publication': value} if (value := _listed_publication(a, publication)) else {}),
             'title': label,
             'url': url,
             'target_type': target_type,

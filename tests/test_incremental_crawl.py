@@ -357,3 +357,23 @@ def test_selective_refresh_preserves_other_sections_without_visiting_them(tmp_pa
     write_site_package(after, out, incremental=True)
     with pytest.raises(ValueError, match='requested section'):
         crawl(definition, output_path=out, incremental=True, only_sections={'missing'}, fetch_html_fn=fetch)
+
+
+def test_only_declared_publication_stamp_can_fill_missing_detail_date(tmp_path):
+    """A dated URL and dates inside article text are not publication evidence."""
+    config = tmp_path / 'site.yaml'
+    write_config(config)
+    config.write_text(config.read_text().replace('  list:\n', '  list:\n    publication: {row_tag: li, date_selector: ".posted"}\n'), encoding='utf-8')
+    site = load_site_definition(config)
+    base = 'https://demo.example.edu'
+    urls = [f'{base}/2026/1217/c1a{i}/page.htm' for i in range(1, 5)]
+    def article(i):
+        meta = '发布时间：2026-01-01' if i == 1 else '活动日期：2026-05-15'
+        return f'<title>Title {i}</title><span>{meta}</span><div class="wp_articlecontent">{CONTENT}</div>'
+    dates = ['2026-12-02', '2026-12-16', '2026-02-31', '']
+    listings = ''.join(f'<li><span><a href="{u}">Title {i}</a></span><span class="posted">{dates[i]}</span></li>' for i, u in enumerate(urls))
+    pages = {base+'/':'<p>Home</p>', base+'/1/list.htm':f'<div class="news_list list2">{listings}</div>', base+'/landing/list.htm':'<p>Empty</p>', **{u:article(i) for i,u in enumerate(urls)}}
+    def fetch(url, **kwargs):
+        return FetchResult(url=url, final_url=url, status_code=200, text=pages[url])
+    p = crawl(site, output_path=tmp_path/'out', incremental=False, fetch_html_fn=fetch)
+    assert [p.detail_pages_by_url[u]['published_at'] for u in urls] == ['2026-12-02','2026-01-01',None,None]
